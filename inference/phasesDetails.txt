@@ -1,0 +1,67 @@
+What was built:
+
+inference/schemas.py — all 6 core interfaces (ClaimInput, RuleEngineResult, MLPrediction, DecisionResult, ExplanationResult, FinalInferenceResult) using Pydantic for schema validation.
+inference/pipeline.py — an empty orchestration entry point (run_pipeline) that raises NotImplementedError — it's just the shape, not the logic.
+requirements.txt — minimal dependencies (Pydantic, FastAPI, Uvicorn only).
+
+Phase 2 Summary
+
+What was built:
+
+inference/extractor.py — extract_claim() converts any raw claim dict into the canonical ClaimInput schema, with a dedicated ClaimExtractionError for malformed input.
+tests/test_extractor.py — 6 tests covering: valid claims, missing optional fields, missing/invalid claim_id, non-dict input, and consistency across multiple manually created claims.
+
+
+Phase 3 Summary — Rule Engine Integration
+
+What was built:
+
+inference/rule_engine.py — run_rule_engine() applies 4 deterministic business rules against a canonical ClaimInput:
+Missing clinical documentation → DOCUMENTATION_INCOMPLETE
+Missing diagnosis → DIAGNOSIS_MISSING
+Missing procedure → PROCEDURE_MISSING
+Missing insurance info → INSURANCE_INFO_MISSING
+Returns a RuleEngineResult with rule_status set to "APPROVE" (if nothing matched) or "PEND_NURSE_REVIEW" (if any rule matched), along with the list of matched rules and human-readable reasons.
+tests/test_rule_engine.py — 7 tests covering: a fully complete claim, each individual missing field, multiple missing fields together, and a sanity check confirming no ML dependency. All 7 passed.
+
+Phase 4 Summary
+
+What was built:
+
+inference/decision_aggregator/aggregator.py — aggregate_decision() combines RuleEngineResult + MLPrediction into a final DecisionResult. Also includes mock_ml_prediction(), a placeholder that stands in for XGBoost until Phase 10.
+inference/decision_aggregator/__init__.py — empty, makes the folder a proper package.
+tests/test_decision_aggregator.py — 6 tests covering: approve path, pend-review path, multiple reasons, null ML values, mock shape validation, and a full mock-driven end-to-end scenario.
+
+Phase 5 Summary
+
+What was built:
+
+inference/rag.py — retrieve_policy_context() takes a ClaimInput and returns the top-k relevant policy documents (policy_id + content) using simple keyword-overlap scoring against an in-memory policy store of 4 sample policies.
+tests/test_rag.py — 6 tests covering: output shape, top_k limiting, upper bound on results, relevance-based ranking for two different claim types, and a sanity check confirming RAG never outputs decision-related fields.
+
+Phase 6 Summary
+
+What was built:
+
+inference/prompt_generator.py — build_prompt() combines claim data, rule engine result, decision, RAG policy context, and ML result (null placeholder or mock) into a single structured prompt string for PriorAuthLM. The prompt explicitly instructs the LLM to only explain the decision, never override it.
+tests/test_prompt_generator.py — 7 tests covering: non-empty output, claim ID presence, decision info presence, policy context inclusion, null ML placeholder handling, mock ML handling, and a check confirming the "explain only" instruction is present.
+
+Phase 7 Summary
+
+What was built:
+
+inference/priorauth_lm.py — PriorAuthLM class that loads the base model + PEFT/LoRA adapter (base model name read directly from adapter_config.json, never hard-coded) and runs standalone text generation via .generate(prompt), returning raw text + latency.
+tests/test_priorauth_lm.py — 6 tests covering: base model name resolution, successful model loading, response shape, latency recording, a clear error when calling generate before load, and determinism under greedy decoding (a basic decision-consistency check).
+requirements.txt updated with torch, transformers, peft.
+
+
+Phase 8 Summary
+
+What was built:
+
+inference/decoder.py — three-stage decode/validate pipeline:
+decode_raw_output() — extracts and parses JSON from raw LLM text (handles markdown fences, surrounding text, malformed JSON)
+validate_explanation_schema() — checks required fields (summary, reasons) and builds an ExplanationResult
+check_no_decision_override() — rejects any output where PriorAuthLM hallucinates a different decision than the one already made by the Decision Aggregator
+decode_and_validate() runs all three in sequence and is the single public entry point.
+tests/test_decoder.py — 14 tests covering valid JSON, fenced JSON, surrounded JSON, malformed JSON, missing fields, allowed/matching decision fields, and rejected hallucinated decision overrides.
